@@ -1,0 +1,7 @@
+{
+  "holiday": "holidayseasons:halloween",
+  "action": "route_stops",
+  "target": 3,
+  "reward": "community_objective",
+  "enabled": true
+}

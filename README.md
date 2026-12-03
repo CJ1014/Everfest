@@ -30,6 +30,11 @@ Mod id `holidayseasons` · version 1.0.0 · Minecraft 1.21.1 · NeoForge 21.1.20
   decorated trees, wreaths, string lights, festive hats and a mysterious overnight delivery.
 * **Easter** egg hunts, a **New Year's** midnight countdown with fireworks, **Valentine's** gifts, **Thanksgiving**
   feasts, and holiday trades on working villagers.
+* **Festival roles** (Halloween): sneak + right-click the village bell with an empty hand during Halloween to become
+  a **Route Captain** (pick up to 3 of your homes with a doorbell and candy bowl; trick-or-treaters visit them first)
+  or a **Candy Keeper** (hand candy yourself to 3 different children at your door). One role per holiday, free to
+  switch until you start, no penalty for dropping it. Roles are data-driven (`data/<ns>/everfest/commitment/*.json`)
+  and can be turned off with `festivalCommitments`.
 * **Player homes**: place a Holiday Hearth to make a house your home (trick-or-treaters and party guests know
   where to come), then host a **holiday party**: neighbours who like you walk over and celebrate.
 * **Seasonal wildlife**: reindeer herds in snowy biomes (with a rare red-nosed festive coat), pastel spring bunnies
@@ -45,7 +50,7 @@ Mod id `holidayseasons` · version 1.0.0 · Minecraft 1.21.1 · NeoForge 21.1.20
 ## Commands
 
 Everyone: `/everfest calendar`, `/everfest date`, `/everfest date info`, `/everfest holiday list`,
-`/everfest holiday info <holiday>`, `/everfest reputation`, `/everfest collection`, `/everfest home list|edit|party`.
+`/everfest holiday info <holiday>`, `/everfest reputation`, `/everfest collection`, `/everfest home list|edit|party`, `/everfest role` (the bell menu's buttons use `role choose|home|abandon`).
 
 Operators (permission level 2):
 

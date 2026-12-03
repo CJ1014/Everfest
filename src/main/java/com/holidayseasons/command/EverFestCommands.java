@@ -73,6 +73,14 @@ public final class EverFestCommands {
                                         .executes(EverFestCommands::registerHome)))));
         HolidayCommands.attach(root);
         WorldCommands.attach(root);
+        root.then(Commands.literal("role").executes(ctx -> EverFestServer.require().commitments().commandStatus(ctx.getSource().getPlayerOrException()))
+                .then(Commands.literal("choose").then(Commands.argument("role", StringArgumentType.word())
+                        .executes(ctx -> EverFestServer.require().commitments().commandChoose(ctx.getSource().getPlayerOrException(),
+                                StringArgumentType.getString(ctx, "role")))))
+                .then(Commands.literal("home").then(Commands.argument("home", StringArgumentType.word())
+                        .executes(ctx -> EverFestServer.require().commitments().commandPickHome(ctx.getSource().getPlayerOrException(),
+                                StringArgumentType.getString(ctx, "home")))))
+                .then(Commands.literal("abandon").executes(ctx -> EverFestServer.require().commitments().commandAbandon(ctx.getSource().getPlayerOrException()))));
         dispatcher.register(root);
     }
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+* Festival roles, milestone 1 (Halloween): Route Captain and Candy Keeper, chosen at the village bell (sneak +
+  right-click, empty hand). Data-driven role definitions, world-saved bounded progress, one reward per player per
+  holiday, end-of-holiday summary. `festivalCommitments` config switch (on by default).
+
 ## 1.0.0
 
 First release, for Minecraft 1.21.1 / NeoForge 21.1.200+ (Serene Seasons 10.1 optional).

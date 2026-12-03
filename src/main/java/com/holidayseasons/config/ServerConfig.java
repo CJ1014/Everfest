@@ -73,6 +73,7 @@ public final class ServerConfig {
     public final ModConfigSpec.IntValue maxTrickOrTreatGroups;
     public final ModConfigSpec.IntValue trickOrTreatRadius;
     public final ModConfigSpec.IntValue maxVisitsPerHouse;
+    public final ModConfigSpec.BooleanValue festivalCommitments;
     public final ModConfigSpec.BooleanValue villagerCostumes;
     public final ModConfigSpec.BooleanValue harmlessTricks;
     public final ModConfigSpec.BooleanValue halloweenCreatures;
@@ -253,6 +254,9 @@ public final class ServerConfig {
                 .translation(hw + "trickOrTreatRadius").defineInRange("trickOrTreatRadius", 48, 8, 160);
         maxVisitsPerHouse = b.comment("How many groups may knock on the same door per Halloween.")
                 .translation(hw + "maxVisitsPerHouse").defineInRange("maxVisitsPerHouse", 2, 1, 20);
+        festivalCommitments = b.comment("Players can take a festival role at the village bell (sneak + right-click with an empty hand),",
+                        "such as Route Captain or Candy Keeper. Off = Halloween works exactly as before.")
+                .translation(hw + "festivalCommitments").define("festivalCommitments", true);
         candyPerVisitorPerDay = b.comment("How many candies each player may take from someone else's candy bowl per day.")
                 .translation(hw + "candyPerVisitorPerDay").defineInRange("candyPerVisitorPerDay", 1, 0, 64);
         villagerCostumes = b.comment("Villagers wear costumes on Halloween (temporary, removed afterwards, never dropped).")

@@ -71,14 +71,20 @@ public final class EverFest {
         NeoForge.EVENT_BUS.addListener(this::onServerTick);
         NeoForge.EVENT_BUS.addListener(this::onPlayerLogin);
         NeoForge.EVENT_BUS.addListener((RegisterCommandsEvent e) -> EverFestCommands.register(e.getDispatcher()));
-        NeoForge.EVENT_BUS.addListener((AddReloadListenerEvent e) -> e.addListener(new HolidayRegistry()));
+        NeoForge.EVENT_BUS.addListener((AddReloadListenerEvent e) -> {
+            e.addListener(new HolidayRegistry());
+            e.addListener(new com.holidayseasons.commitment.CommitmentRegistry());
+        });
         NeoForge.EVENT_BUS.addListener((CalendarDateChangedEvent e) -> {
             EverFestServer s = EverFestServer.get();
             if (s != null) s.holidays().markDirty();
         });
         NeoForge.EVENT_BUS.addListener((com.holidayseasons.holiday.HolidayPhaseChangedEvent e) -> {
             EverFestServer s = EverFestServer.get();
-            if (s != null) s.director().onPhaseChanged(e);
+            if (s != null) {
+                s.director().onPhaseChanged(e);
+                s.commitments().onPhaseChanged(e);
+            }
         });
         NeoForge.EVENT_BUS.addListener(this::onEntityJoin);
         NeoForge.EVENT_BUS.addListener(this::onEntityInteract);
@@ -178,10 +184,19 @@ public final class EverFest {
 
     /** Village objectives: festive goods are handed in by using them on the village bell. */
     private void onUseBlock(net.neoforged.neoforge.event.entity.player.PlayerInteractEvent.RightClickBlock event) {
-        if (event.getLevel().isClientSide() || event.getItemStack().isEmpty()) return;
+        if (event.getLevel().isClientSide()) return;
         if (!event.getLevel().getBlockState(event.getPos()).is(net.minecraft.world.level.block.Blocks.BELL)) return;
         EverFestServer s = EverFestServer.get();
         if (s == null || !(event.getLevel() instanceof net.minecraft.server.level.ServerLevel level)) return;
+        if (event.getItemStack().isEmpty()) {
+            // Festival roles: sneak + right-click the village bell with an empty hand. A plain click still rings it.
+            if (event.getHand() == net.minecraft.world.InteractionHand.MAIN_HAND && event.getEntity().isShiftKeyDown()
+                    && event.getEntity() instanceof ServerPlayer player && s.commitments().openMenu(player, level, event.getPos())) {
+                event.setCanceled(true);
+                event.setCancellationResult(net.minecraft.world.InteractionResult.SUCCESS);
+            }
+            return;
+        }
         if (s.objectives().contribute(level, event.getEntity(), event.getPos(), event.getItemStack()) > 0) {
             event.setCanceled(true);
             event.setCancellationResult(net.minecraft.world.InteractionResult.SUCCESS);
