@@ -169,6 +169,7 @@ public final class HalloweenService {
         }
         candidates.removeIf(d -> group.visited.contains(d.key()) || visits(villageKey, occ, d.key()) >= maxVisits);
         candidates.sort(Comparator.comparingDouble(d -> d.entrance().distSqr(leader.blockPosition()) * (0.7 + random.nextDouble() * 0.6)));
+        services.commitments().prioritise(villageKey, occ, candidates);
         int checks = 0;
         for (TrickOrTreatGroup.Destination d : candidates) {
             if (checks++ >= 4) break;
@@ -205,6 +206,7 @@ public final class HalloweenService {
                 services.homes().setDirty();
             }
         }
+        services.commitments().onVisit(villageKey, occ, d);
     }
 
     // ------------------------------------------------------------------ at the door
@@ -353,6 +355,7 @@ public final class HalloweenService {
                 if (g.isActive() && (g.leader == child || g.members.contains(child)) && g.phase == TrickOrTreatGroup.Phase.WAITING) {
                     g.lastCandy = given;
                     playerTreated.add(g);
+                    services.commitments().onCandyGiven(player, child, g);
                 }
             }
         }

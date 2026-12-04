@@ -39,6 +39,7 @@ public final class EverFestServer {
     private final com.holidayseasons.event.GraveyardHaunting haunting;
     private final com.holidayseasons.home.PartyService parties;
     private final com.holidayseasons.reputation.CollectionService collection;
+    private final com.holidayseasons.commitment.CommitmentService commitments;
 
     private EverFestServer(MinecraftServer server) {
         this.server = server;
@@ -57,6 +58,11 @@ public final class EverFestServer {
         this.haunting = new com.holidayseasons.event.GraveyardHaunting(this);
         this.parties = new com.holidayseasons.home.PartyService(this);
         this.collection = new com.holidayseasons.reputation.CollectionService(this);
+        this.commitments = new com.holidayseasons.commitment.CommitmentService(server, this);
+    }
+
+    public com.holidayseasons.commitment.CommitmentService commitments() {
+        return commitments;
     }
 
     public com.holidayseasons.event.VillageObjectives objectives() {

@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+* Festival roles, milestone 1 (Halloween): Route Captain and Candy Keeper, chosen at the village bell (sneak +
+  right-click, empty hand). Data-driven role definitions, world-saved bounded progress, one reward per player per
+  holiday, end-of-holiday summary. `festivalCommitments` config switch (on by default).
+* Festival roles, review fixes: a disabled role stops counting; leftover trick-or-treat groups from an ended
+  holiday never count; Candy Keeper needs your picked home and its candy bowl; you can only pick homes in the
+  role's own village. Players who are offline when a role finishes or the holiday ends get the message, Book credit
+  and summary on their next login. Clearer bell menu and `/everfest role` status (village, each stop, rules,
+  deadline), and dropping a started role asks first. Three new in-world tests for roles.
+
 ## 1.0.0
 
 First release, for Minecraft 1.21.1 / NeoForge 21.1.200+ (Serene Seasons 10.1 optional).
