@@ -221,13 +221,83 @@ class CommitmentBookTest {
     }
 
     @Test
-    void summariesAreSentOncePerOccurrence() {
+    void summariesAreSentOncePerOccurrenceAndWaitForOfflinePlayers() {
+        CommitmentBook b = new CommitmentBook();
+        UUID online = UUID.randomUUID();
+        UUID offline = UUID.randomUUID();
+        b.choose(OCC, online, VILLAGE, CANDY);
+        b.choose(OCC, offline, VILLAGE, ROUTE);
+        assertEquals(2, b.unreported(OCC).size());
+        b.markReported(OCC, online);
+        assertEquals(1, b.unreported(OCC).size(), "only the delivered summary is marked");
+        assertTrue(reload(b).unreported(OCC).containsKey(offline), "an undelivered summary survives a restart");
+        assertTrue(b.summariesOwed(offline, OCC).isEmpty(), "nothing is owed while that holiday is still open");
+        assertEquals(1, b.summariesOwed(offline, "").size(), "after it ends, the offline player is owed one summary");
+        b.markReported(OCC, offline);
+        assertTrue(b.summariesOwed(offline, "").isEmpty(), "and only once");
+        assertTrue(reload(b).unreported(OCC).isEmpty(), "nor again after a restart");
+    }
+
+    @Test
+    void offlineCompletionIsDeliveredExactlyOnce() {
         CommitmentBook b = new CommitmentBook();
         UUID p = UUID.randomUUID();
-        b.choose(OCC, p, VILLAGE, CANDY);
-        assertEquals(1, b.takeUnreported(OCC).size());
-        assertTrue(b.takeUnreported(OCC).isEmpty(), "a repeated phase event doesn't resend");
-        assertTrue(reload(b).takeUnreported(OCC).isEmpty(), "nor does a restart");
+        UUID home = UUID.randomUUID();
+        b.choose(OCC, p, VILLAGE, ROUTE);
+        b.pickHome(OCC, p, ROUTE, home);
+        assertEquals(CommitmentBook.Credit.COMPLETED, b.credit(OCC, p, ROUTE, home.toString()));
+        assertTrue(b.completionsOwed(p).isEmpty(), "nothing owed before the reward is paid");
+        assertTrue(b.claim(OCC, p));
+        CommitmentBook after = reload(b);
+        assertEquals(1, after.completionsOwed(p).size(), "an offline completion is still owed after a restart");
+        assertFalse(after.claim(OCC, p), "but the reward itself is never paid again");
+        assertTrue(after.markNotified(OCC, p));
+        assertFalse(after.markNotified(OCC, p), "the message and Book credit go out once");
+        assertTrue(reload(after).completionsOwed(p).isEmpty(), "and stay delivered after a restart");
+    }
+
+    @Test
+    void disabledDefinitionsStopCountingForExistingRecords() {
+        CommitmentBook b = new CommitmentBook();
+        UUID captain = UUID.randomUUID();
+        UUID keeper = UUID.randomUUID();
+        UUID stop = UUID.randomUUID();
+        b.choose(OCC, captain, VILLAGE, ROUTE);
+        b.pickHome(OCC, captain, ROUTE, stop);
+        b.choose(OCC, keeper, VILLAGE, CANDY);
+        b.pickHome(OCC, keeper, CANDY, UUID.randomUUID());
+        CommitmentDefinition routeOff = def(ROUTE.id(), "{\"holiday\":\"holidayseasons:halloween\",\"action\":\"route_stops\",\"target\":3,\"enabled\":false}");
+        CommitmentDefinition candyOff = def(CANDY.id(), "{\"holiday\":\"holidayseasons:halloween\",\"action\":\"serve_children\",\"target\":3,\"enabled\":false}");
+        Map<String, CommitmentDefinition> off = Map.of(ROUTE.id(), routeOff, CANDY.id(), candyOff);
+        assertTrue(b.pendingStops(OCC, VILLAGE, off).isEmpty(), "a disabled route no longer jumps the queue");
+        assertTrue(b.routeCaptainsFor(OCC, VILLAGE, stop, off).isEmpty(), "nor earns visits");
+        assertEquals(CommitmentBook.Credit.IGNORED, b.credit(OCC, keeper, candyOff, "child-1"), "a disabled keeper doesn't count");
+        assertEquals(CommitmentBook.Pick.NO_ROLE, b.pickHome(OCC, captain, routeOff, UUID.randomUUID()), "nor can homes be picked");
+        assertTrue(b.pendingStops(OCC, VILLAGE, Map.of()).isEmpty(), "a removed definition is ignored too");
+        assertEquals(1, b.pendingStops(OCC, VILLAGE, DEFS).size(), "turning it back on resumes the same record");
+    }
+
+    @Test
+    void restoreRejectsMalformedKeysAndDuplicates() {
+        CommitmentBook b = new CommitmentBook();
+        Commitment c = new Commitment(ROUTE.id(), VILLAGE);
+        UUID p = UUID.randomUUID();
+        assertFalse(b.restore("no-player-here", c), "key without a player");
+        assertFalse(b.restore(OCC + "|not-a-uuid", c), "bad player id");
+        assertFalse(b.restore("|" + p, c), "empty occurrence");
+        assertTrue(b.restore(CommitmentBook.key(OCC, p), c));
+        assertFalse(b.restore(CommitmentBook.key(OCC, p), new Commitment(CANDY.id(), VILLAGE)), "a duplicate never overwrites");
+        assertEquals(ROUTE.id(), b.get(OCC, p).definitionId);
+    }
+
+    @Test
+    void readsTheOlderSaveFormat() {
+        Commitment old = Commitment.decode("v1;" + ROUTE.id() + ";" + VILLAGE + ";COMPLETED;1;0;;a,b");
+        assertNotNull(old);
+        assertTrue(old.claimed() && old.notified(), "a claimed v1 record isn't messaged again");
+        assertEquals(2, old.done().size());
+        assertNull(Commitment.decode("v1;" + ROUTE.id() + ";" + VILLAGE + ";COMPLETED;1;0;0;;a"), "v2 field count under v1 is malformed");
+        assertNull(Commitment.decode("v3;x"), "unknown versions are dropped");
     }
 
     @Test

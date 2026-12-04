@@ -33,6 +33,7 @@ import org.jetbrains.annotations.Nullable;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -54,6 +55,8 @@ public final class CommitmentService {
     private final EverFestServer services;
     private final CommitmentData data;
     private final Map<UUID, BellVisit> lastBell = new HashMap<>();
+    /** GameTests only: extra occurrences treated as open, so hooks can be exercised outside the real calendar. */
+    private final Set<String> testOccurrences = new HashSet<>();
 
     record BellVisit(String village, long gameTime) {
     }
@@ -112,7 +115,12 @@ public final class CommitmentService {
         String occ = f.occurrence().key();
         Commitment cur = book().get(occ, player.getUUID());
         player.sendSystemMessage(Component.translatable("holidayseasons.commitment.menu").withStyle(ChatFormatting.GOLD));
-        if (cur != null) player.sendSystemMessage(status(cur));
+        if (cur != null) statusLines(cur, true).forEach(player::sendSystemMessage);
+        boolean here = cur == null || cur.village.equals(village.key);
+        if (!here && cur.state() == Commitment.State.ACTIVE) {
+            player.sendSystemMessage(Component.translatable(cur.started() ? "holidayseasons.commitment.other_village.locked"
+                    : "holidayseasons.commitment.other_village.switch").withStyle(ChatFormatting.GRAY));
+        }
         boolean canChoose = cur == null || (cur.state() == Commitment.State.ACTIVE && !cur.started());
         if (canChoose) {
             for (CommitmentDefinition d : offered(f)) {
@@ -127,7 +135,7 @@ public final class CommitmentService {
         }
         if (cur != null && cur.state() == Commitment.State.ACTIVE) {
             CommitmentDefinition def = defs().get(cur.definitionId);
-            if (def != null && !cur.started()) showHomes(player, def, cur, village);
+            if (def != null && def.enabled() && !cur.started() && here) showHomes(player, def, cur, village);
             player.sendSystemMessage(Component.literal(" ").append(button("holidayseasons.commitment.drop", "/everfest role abandon",
                     "holidayseasons.commitment.drop.hover")));
         }
@@ -203,10 +211,19 @@ public final class CommitmentService {
         return rec;
     }
 
+    /** Shows the live role, or after the holiday the last one this player had, so a final result stays readable. */
     public int commandStatus(ServerPlayer player) {
-        CelebrationDirector.Festival f = openFestival();
-        Commitment cur = f == null ? null : book().get(f.occurrence().key(), player.getUUID());
-        player.sendSystemMessage(cur == null ? Component.translatable("holidayseasons.commitment.none") : status(cur));
+        String occ = liveOccurrence();
+        Commitment cur = occ == null ? null : book().get(occ, player.getUUID());
+        boolean live = cur != null;
+        if (cur == null) {
+            for (Commitment c : book().recordsOf(player.getUUID()).values()) cur = c;
+        }
+        if (cur == null) {
+            player.sendSystemMessage(Component.translatable("holidayseasons.commitment.none"));
+        } else {
+            statusLines(cur, live).forEach(player::sendSystemMessage);
+        }
         return 1;
     }
 
@@ -234,7 +251,8 @@ public final class CommitmentService {
         String occ = f.occurrence().key();
         Commitment cur = book().get(occ, player.getUUID());
         CommitmentDefinition def = cur == null ? null : defs().get(cur.definitionId);
-        if (def == null) return fail(player, "holidayseasons.commitment.none");
+        if (def == null || !def.enabled()) return fail(player, "holidayseasons.commitment.none");
+        if (!cur.village.equals(village.key)) return fail(player, "holidayseasons.commitment.other_village.pick");
         UUID id;
         try {
             id = UUID.fromString(rawId);
@@ -254,9 +272,17 @@ public final class CommitmentService {
         return 1;
     }
 
-    public int commandAbandon(ServerPlayer player) {
+    /** Drops the role. Dropping one that has already made progress asks for a second click, because it is final. */
+    public int commandAbandon(ServerPlayer player, boolean confirmed) {
         CelebrationDirector.Festival f = openFestival();
         if (f == null) return fail(player, "holidayseasons.commitment.none");
+        Commitment cur = book().get(f.occurrence().key(), player.getUUID());
+        if (!confirmed && cur != null && cur.state() == Commitment.State.ACTIVE && cur.started()) {
+            player.sendSystemMessage(Component.translatable("holidayseasons.commitment.drop.warning").withStyle(ChatFormatting.GOLD));
+            player.sendSystemMessage(Component.literal(" ").append(button("holidayseasons.commitment.drop.confirm",
+                    "/everfest role abandon confirm", "holidayseasons.commitment.drop.hover")));
+            return 1;
+        }
         CommitmentBook.Abandon r = book().abandon(f.occurrence().key(), player.getUUID());
         data.setDirty();
         player.sendSystemMessage(Component.translatable("holidayseasons.commitment.abandon." + r.name().toLowerCase(Locale.ROOT)));
@@ -268,20 +294,61 @@ public final class CommitmentService {
         return 0;
     }
 
-    Component status(Commitment c) {
+    /** One-line state. {@code live} is false once the holiday has ended, so an unfinished role reads as ended. */
+    Component status(Commitment c, boolean live) {
         CommitmentDefinition def = defs().get(c.definitionId);
         Component name = def == null ? Component.literal(c.definitionId) : Component.translatable(def.nameKey());
         int needed = def == null ? 0 : c.needed(def);
-        String key = "holidayseasons.commitment.status." + c.state().name().toLowerCase(Locale.ROOT);
-        return Component.translatable(key, name, c.done().size(), needed).withStyle(ChatFormatting.YELLOW);
+        String state = c.state() == Commitment.State.ACTIVE && (!live || def == null || !def.enabled()) ? "ended" : c.state().name().toLowerCase(Locale.ROOT);
+        return Component.translatable("holidayseasons.commitment.status." + state, name, c.done().size(), needed).withStyle(ChatFormatting.YELLOW);
+    }
+
+    /** Full status: state, village, homes with what each still needs, and when the role ends. */
+    List<Component> statusLines(Commitment c, boolean live) {
+        List<Component> out = new ArrayList<>();
+        out.add(status(c, live));
+        VillageRecord v = services.director().villages().get(c.village);
+        if (v != null) out.add(Component.translatable("holidayseasons.commitment.status.village", v.centre().getX(), v.centre().getZ())
+                .withStyle(ChatFormatting.GRAY));
+        CommitmentDefinition def = defs().get(c.definitionId);
+        boolean route = def != null && def.action() == CommitmentDefinition.Action.ROUTE_STOPS;
+        for (UUID h : c.homes()) {
+            HomeRecord home = services.homes().get(h);
+            String name = home == null ? "?" : home.name();
+            String key = !route ? "holidayseasons.commitment.status.home"
+                    : c.done().contains(h.toString()) ? "holidayseasons.commitment.status.stop_done" : "holidayseasons.commitment.status.stop_todo";
+            out.add(Component.translatable(key, name).withStyle(ChatFormatting.GRAY));
+        }
+        if (live && c.state() == Commitment.State.ACTIVE) {
+            if (c.homes().isEmpty()) out.add(Component.translatable("holidayseasons.commitment.status.no_home").withStyle(ChatFormatting.GRAY));
+            if (def != null) out.add(Component.translatable(route ? "holidayseasons.commitment.rule.route" : "holidayseasons.commitment.rule.keeper")
+                    .withStyle(ChatFormatting.GRAY));
+            out.add(Component.translatable("holidayseasons.commitment.status.deadline").withStyle(ChatFormatting.GRAY));
+        }
+        return out;
     }
 
     // ------------------------------------------------------------------ hooks from existing actions
 
+    /** The real occurrence roles can progress in right now, or null outside preparing/active (or with the feature off). */
     @Nullable
-    private String liveOccurrence() {
+    String liveOccurrence() {
         CelebrationDirector.Festival f = openFestival();
         return f == null ? null : f.occurrence().key();
+    }
+
+    /** Whether hooks for this occurrence may count: the live one, or one a GameTest opened. */
+    boolean isOpen(@Nullable String occ) {
+        return occ != null && enabled() && (testOccurrences.contains(occ) || occ.equals(liveOccurrence()));
+    }
+
+    /** GameTests only: treat {@code occurrence} as open until {@link #closeForTest}. */
+    public void openForTest(String occurrence) {
+        testOccurrences.add(occurrence);
+    }
+
+    public void closeForTest(String occurrence) {
+        testOccurrences.remove(occurrence);
     }
 
     /**
@@ -289,7 +356,7 @@ public final class CommitmentService {
      * already filtered by the normal radius, per-house visit cap and visited set, so this never adds a destination.
      */
     public void prioritise(String villageKey, String occ, List<TrickOrTreatGroup.Destination> candidates) {
-        if (candidates.size() < 2 || openFestival() == null) return;
+        if (candidates.size() < 2 || !isOpen(occ)) return;
         Set<UUID> pending = book().pendingStops(occ, villageKey, defs());
         if (pending.isEmpty()) return;
         candidates.sort(Comparator.comparingInt(d -> d.homeId() != null && pending.contains(d.homeId()) ? 0 : 1));
@@ -297,7 +364,8 @@ public final class CommitmentService {
 
     /** A trick-or-treat group finished a door (treat or trick). Credits every captain whose route includes that home. */
     public void onVisit(String villageKey, String occ, TrickOrTreatGroup.Destination d) {
-        if (d.homeId() == null || openFestival() == null) return;
+        // A group from an earlier or later occurrence, or a hook after cleanup, never counts.
+        if (d.homeId() == null || !isOpen(occ)) return;
         for (UUID captain : book().routeCaptainsFor(occ, villageKey, d.homeId(), defs())) {
             Commitment c = book().get(occ, captain);
             CommitmentDefinition def = c == null ? null : defs().get(c.definitionId);
@@ -308,13 +376,21 @@ public final class CommitmentService {
 
     /** A player handed candy to a child whose group is waiting at {@code group.current}. */
     public void onCandyGiven(Player player, Villager child, TrickOrTreatGroup group) {
-        String occ = liveOccurrence();
-        if (occ == null || group.current == null || group.current.homeId() == null) return;
-        Commitment c = book().get(occ, player.getUUID());
-        CommitmentDefinition def = c == null ? null : defs().get(c.definitionId);
-        if (def == null || def.action() != CommitmentDefinition.Action.SERVE_CHILDREN) return;
-        if (!c.homes().contains(group.current.homeId())) return;
-        handle(occ, player.getUUID(), def, c, book().credit(occ, player.getUUID(), def, child.getUUID().toString()), group.current.homeId());
+        if (!enabled() || group.current == null || group.current.homeId() == null) return;
+        List<String> open = new ArrayList<>(testOccurrences);
+        String live = liveOccurrence();
+        if (live != null && !open.contains(live)) open.add(live);
+        for (String occ : open) {
+            Commitment c = book().get(occ, player.getUUID());
+            CommitmentDefinition def = c == null ? null : defs().get(c.definitionId);
+            if (def == null || def.action() != CommitmentDefinition.Action.SERVE_CHILDREN) continue;
+            if (!c.homes().contains(group.current.homeId())) continue;
+            // The home must still have its candy bowl (checked only where it's loaded; the player is standing at it).
+            HomeRecord home = services.homes().get(group.current.homeId());
+            ServerLevel level = home == null ? null : server.getLevel(home.dimension);
+            if (level == null || !level.isLoaded(home.entrance()) || !hasNear(level, home.entrance(), true)) continue;
+            handle(occ, player.getUUID(), def, c, book().credit(occ, player.getUUID(), def, child.getUUID().toString()), group.current.homeId());
+        }
     }
 
     private void handle(String occ, UUID playerId, CommitmentDefinition def, Commitment c, CommitmentBook.Credit r, UUID homeId) {
@@ -340,12 +416,33 @@ public final class CommitmentService {
                 level.playSound(null, at, SoundEvents.VILLAGER_CELEBRATE, SoundSource.NEUTRAL, 1f, 1.2f);
             }
         }
-        if (player != null) {
-            player.sendSystemMessage(Component.translatable("holidayseasons.commitment.complete", Component.translatable(def.nameKey()))
-                    .withStyle(ChatFormatting.GOLD));
-            services.collection().count(player, "festival_roles_completed", 1);
-        }
+        // Online: tell them and count it now. Offline: both wait for their next login (onLogin), exactly once.
+        if (player != null) deliverCompletion(player, occ, def);
         EverFest.LOGGER.info("EverFest: festival role {} completed by {} in {}", def.id(), playerId, c.village);
+    }
+
+    private void deliverCompletion(ServerPlayer player, String occ, CommitmentDefinition def) {
+        if (!book().markNotified(occ, player.getUUID())) return;
+        data.setDirty();
+        player.sendSystemMessage(Component.translatable("holidayseasons.commitment.complete", Component.translatable(def.nameKey()))
+                .withStyle(ChatFormatting.GOLD));
+        services.collection().count(player, "festival_roles_completed", 1);
+    }
+
+    /** A player joined: deliver a completion or end-of-holiday summary they missed while offline. Bounded by their own records. */
+    public void onLogin(ServerPlayer player) {
+        if (!enabled()) return;
+        UUID id = player.getUUID();
+        for (Map.Entry<String, Commitment> e : book().completionsOwed(id).entrySet()) {
+            CommitmentDefinition def = defs().get(e.getValue().definitionId);
+            if (def != null) deliverCompletion(player, e.getKey(), def);
+        }
+        String live = liveOccurrence();
+        for (Map.Entry<String, Commitment> e : book().summariesOwed(id, live == null ? "" : live).entrySet()) {
+            sendSummary(player, e.getValue());
+            book().markReported(e.getKey(), id);
+            data.setDirty();
+        }
     }
 
     @Nullable
@@ -371,24 +468,28 @@ public final class CommitmentService {
         if (ending) summarise(t.occurrenceKey());
     }
 
+    /** Sends the end-of-holiday summary to everyone online; offline players get it on their next login. */
     void summarise(String occ) {
-        Map<UUID, Commitment> due = book().takeUnreported(occ);
-        if (due.isEmpty()) return;
-        data.setDirty();
-        for (Map.Entry<UUID, Commitment> e : due.entrySet()) {
+        for (Map.Entry<UUID, Commitment> e : book().unreported(occ).entrySet()) {
             ServerPlayer player = server.getPlayerList().getPlayer(e.getKey());
             if (player == null) continue;
-            Commitment c = e.getValue();
-            player.sendSystemMessage(status(c));
-            CommitmentDefinition def = defs().get(c.definitionId);
-            if (def == null || def.action() != CommitmentDefinition.Action.ROUTE_STOPS) continue;
-            for (UUID h : c.homes()) {
-                HomeRecord home = services.homes().get(h);
-                String key = c.done().contains(h.toString()) ? "holidayseasons.commitment.stop.visited"
-                        : home == null || !home.acceptVisitors() ? "holidayseasons.commitment.stop.unavailable"
-                        : "holidayseasons.commitment.stop.missed";
-                player.sendSystemMessage(Component.translatable(key, home == null ? "?" : home.name()));
-            }
+            sendSummary(player, e.getValue());
+            book().markReported(occ, e.getKey());
+            data.setDirty();
+        }
+    }
+
+    private void sendSummary(ServerPlayer player, Commitment c) {
+        player.sendSystemMessage(Component.translatable("holidayseasons.commitment.summary").withStyle(ChatFormatting.GOLD));
+        player.sendSystemMessage(status(c, false));
+        CommitmentDefinition def = defs().get(c.definitionId);
+        if (def == null || def.action() != CommitmentDefinition.Action.ROUTE_STOPS) return;
+        for (UUID h : c.homes()) {
+            HomeRecord home = services.homes().get(h);
+            String key = c.done().contains(h.toString()) ? "holidayseasons.commitment.stop.visited"
+                    : home == null || !home.acceptVisitors() ? "holidayseasons.commitment.stop.unavailable"
+                    : "holidayseasons.commitment.stop.missed";
+            player.sendSystemMessage(Component.translatable(key, home == null ? "?" : home.name()));
         }
     }
 }

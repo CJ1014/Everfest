@@ -50,7 +50,7 @@ Mod id `holidayseasons` · version 1.0.0 · Minecraft 1.21.1 · NeoForge 21.1.20
 ## Commands
 
 Everyone: `/everfest calendar`, `/everfest date`, `/everfest date info`, `/everfest holiday list`,
-`/everfest holiday info <holiday>`, `/everfest reputation`, `/everfest collection`, `/everfest home list|edit|party`, `/everfest role` (the bell menu's buttons use `role choose|home|abandon`).
+`/everfest holiday info <holiday>`, `/everfest reputation`, `/everfest collection`, `/everfest home list|edit|party`, `/everfest role` (the bell menu's buttons use `role choose|home|abandon`; dropping a started role asks first with `role abandon confirm`).
 
 Operators (permission level 2):
 

@@ -18,6 +18,8 @@ public final class Commitment {
     State state = State.ACTIVE;
     boolean claimed;
     boolean reported;
+    /** The completion message and Collection Book credit reached the player (they may have been offline). */
+    boolean notified;
 
     public Commitment(String definitionId, String village) {
         if (definitionId.contains(";") || definitionId.contains(",")) throw new IllegalArgumentException("bad id " + definitionId);
@@ -46,6 +48,10 @@ public final class Commitment {
         return reported;
     }
 
+    public boolean notified() {
+        return notified;
+    }
+
     public boolean started() {
         return !done.isEmpty();
     }
@@ -55,30 +61,37 @@ public final class Commitment {
         return def.action() == CommitmentDefinition.Action.ROUTE_STOPS ? homes.size() : def.target();
     }
 
-    /** Compact, versioned text form: {@code v1;def;village;state;claimed;reported;homes;done}. */
+    /** Compact, versioned text form: {@code v2;def;village;state;claimed;reported;notified;homes;done}. */
     public String encode() {
-        StringBuilder b = new StringBuilder("v1;");
+        StringBuilder b = new StringBuilder("v2;");
         b.append(definitionId).append(';').append(village).append(';').append(state.name()).append(';')
-                .append(claimed ? 1 : 0).append(';').append(reported ? 1 : 0).append(';');
+                .append(claimed ? 1 : 0).append(';').append(reported ? 1 : 0).append(';').append(notified ? 1 : 0).append(';');
         b.append(String.join(",", homes.stream().map(UUID::toString).toList())).append(';');
         b.append(String.join(",", done));
         return b.toString();
     }
 
-    /** Reads {@link #encode()} output; returns null for anything malformed so a bad entry can be dropped, never crash. */
+    /**
+     * Reads {@link #encode()} output (and the older v1 form, which had no notified flag: a claimed v1 record counts as
+     * notified so nobody is messaged twice). Returns null for anything malformed so a bad entry is dropped, never a crash.
+     */
     public static Commitment decode(String s) {
-        if (s == null || !s.startsWith("v1;")) return null;
+        if (s == null) return null;
+        boolean v1 = s.startsWith("v1;");
+        if (!v1 && !s.startsWith("v2;")) return null;
         String[] p = s.split(";", -1);
-        if (p.length != 8) return null;
+        if (p.length != (v1 ? 8 : 9)) return null;
+        int at = v1 ? 6 : 7;
         try {
             Commitment c = new Commitment(p[1], p[2]);
             c.state = State.valueOf(p[3]);
             c.claimed = "1".equals(p[4]);
             c.reported = "1".equals(p[5]);
-            if (!p[6].isEmpty()) for (String h : p[6].split(",")) {
+            c.notified = v1 ? c.claimed : "1".equals(p[6]);
+            if (!p[at].isEmpty()) for (String h : p[at].split(",")) {
                 if (c.homes.size() < CommitmentDefinition.MAX_TARGET) c.homes.add(UUID.fromString(h));
             }
-            if (!p[7].isEmpty()) for (String d : p[7].split(",")) {
+            if (!p[at + 1].isEmpty()) for (String d : p[at + 1].split(",")) {
                 if (c.done.size() < CommitmentDefinition.MAX_TARGET) c.done.add(d);
             }
             return c;

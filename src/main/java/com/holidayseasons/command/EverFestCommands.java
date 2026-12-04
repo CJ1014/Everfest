@@ -80,7 +80,8 @@ public final class EverFestCommands {
                 .then(Commands.literal("home").then(Commands.argument("home", StringArgumentType.word())
                         .executes(ctx -> EverFestServer.require().commitments().commandPickHome(ctx.getSource().getPlayerOrException(),
                                 StringArgumentType.getString(ctx, "home")))))
-                .then(Commands.literal("abandon").executes(ctx -> EverFestServer.require().commitments().commandAbandon(ctx.getSource().getPlayerOrException()))));
+                .then(Commands.literal("abandon").executes(ctx -> EverFestServer.require().commitments().commandAbandon(ctx.getSource().getPlayerOrException(), false))
+                        .then(Commands.literal("confirm").executes(ctx -> EverFestServer.require().commitments().commandAbandon(ctx.getSource().getPlayerOrException(), true)))));
         dispatcher.register(root);
     }
 

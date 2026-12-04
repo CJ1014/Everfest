@@ -52,11 +52,18 @@ public final class CommitmentBook {
         return records.get(key(occurrence, player));
     }
 
-    /** Restores a saved record; malformed or excess entries are skipped. Returns false if skipped. */
+    /** Restores a saved record; malformed keys, duplicates and excess entries are skipped. Returns false if skipped. */
     public boolean restore(String key, Commitment c) {
-        if (key == null || c == null || records.size() >= maxRecords) return false;
+        if (key == null || c == null || records.size() >= maxRecords || records.containsKey(key)) return false;
+        int bar = key.lastIndexOf('|');
+        if (bar <= 0 || parse(key.substring(bar + 1)) == null) return false;
         records.put(key, c);
         return true;
+    }
+
+    /** A record still counts only while it is active and its definition is loaded, matching and enabled. */
+    static boolean live(Commitment c, CommitmentDefinition def) {
+        return c != null && def != null && def.enabled() && c.definitionId.equals(def.id()) && c.state == Commitment.State.ACTIVE;
     }
 
     /**
@@ -88,7 +95,7 @@ public final class CommitmentBook {
      */
     public Pick pickHome(String occurrence, UUID player, CommitmentDefinition def, UUID home) {
         Commitment c = records.get(key(occurrence, player));
-        if (c == null || def == null || !c.definitionId.equals(def.id()) || c.state != Commitment.State.ACTIVE) return Pick.NO_ROLE;
+        if (!live(c, def)) return Pick.NO_ROLE;
         if (c.started()) return Pick.STARTED;
         if (c.homes.remove(home)) return Pick.REMOVED;
         int max = def.maxHomes();
@@ -121,9 +128,7 @@ public final class CommitmentBook {
      */
     public Credit credit(String occurrence, UUID player, CommitmentDefinition def, String target) {
         Commitment c = records.get(key(occurrence, player));
-        if (c == null || def == null || !c.definitionId.equals(def.id()) || c.state != Commitment.State.ACTIVE || target == null) {
-            return Credit.IGNORED;
-        }
+        if (!live(c, def) || target == null) return Credit.IGNORED;
         if (c.homes.isEmpty()) return Credit.IGNORED;
         if (def.action() == CommitmentDefinition.Action.ROUTE_STOPS && !c.homes.contains(parse(target))) return Credit.IGNORED;
         if (c.done.contains(target)) return Credit.DUPLICATE;
@@ -144,7 +149,7 @@ public final class CommitmentBook {
             Commitment c = e.getValue();
             if (!e.getKey().startsWith(prefix) || c.state != Commitment.State.ACTIVE || !c.village.equals(village)) continue;
             CommitmentDefinition def = defs.get(c.definitionId);
-            if (def == null || def.action() != CommitmentDefinition.Action.ROUTE_STOPS || !c.homes.contains(home)) continue;
+            if (!live(c, def) || def.action() != CommitmentDefinition.Action.ROUTE_STOPS || !c.homes.contains(home)) continue;
             UUID p = parse(e.getKey().substring(prefix.length()));
             if (p != null) out.add(p);
         }
@@ -159,7 +164,7 @@ public final class CommitmentBook {
             Commitment c = e.getValue();
             if (!e.getKey().startsWith(prefix) || c.state != Commitment.State.ACTIVE || !c.village.equals(village)) continue;
             CommitmentDefinition def = defs.get(c.definitionId);
-            if (def == null || def.action() != CommitmentDefinition.Action.ROUTE_STOPS) continue;
+            if (!live(c, def) || def.action() != CommitmentDefinition.Action.ROUTE_STOPS) continue;
             for (UUID h : c.homes) if (!c.done.contains(h.toString())) out.add(h);
         }
         return out;
@@ -173,18 +178,58 @@ public final class CommitmentBook {
         return true;
     }
 
-    /** Records of an occurrence whose end-of-holiday summary has not been sent yet; marks them reported. */
-    public Map<UUID, Commitment> takeUnreported(String occurrence) {
+    /** Records of an occurrence whose end-of-holiday summary has not been delivered yet. Does not mark them. */
+    public Map<UUID, Commitment> unreported(String occurrence) {
         Map<UUID, Commitment> out = new LinkedHashMap<>();
         String prefix = occurrence + "|";
         for (Map.Entry<String, Commitment> e : records.entrySet()) {
             if (!e.getKey().startsWith(prefix) || e.getValue().reported) continue;
             UUID p = parse(e.getKey().substring(prefix.length()));
-            if (p == null) continue;
-            e.getValue().reported = true;
-            out.put(p, e.getValue());
+            if (p != null) out.put(p, e.getValue());
         }
         return out;
+    }
+
+    /** Marks a summary as delivered. Only called once the player actually received it. */
+    public void markReported(String occurrence, UUID player) {
+        Commitment c = records.get(key(occurrence, player));
+        if (c != null) c.reported = true;
+    }
+
+    /** This player's records (occurrence key to record), oldest first. */
+    public Map<String, Commitment> recordsOf(UUID player) {
+        Map<String, Commitment> out = new LinkedHashMap<>();
+        String suffix = "|" + player;
+        for (Map.Entry<String, Commitment> e : records.entrySet()) {
+            if (e.getKey().endsWith(suffix)) out.put(e.getKey().substring(0, e.getKey().length() - suffix.length()), e.getValue());
+        }
+        return out;
+    }
+
+    /** Summaries owed to a player who was offline when their holiday ended (any occurrence but the live one). */
+    public Map<String, Commitment> summariesOwed(UUID player, String liveOccurrence) {
+        Map<String, Commitment> out = new LinkedHashMap<>();
+        recordsOf(player).forEach((occ, c) -> {
+            if (!c.reported && !occ.equals(liveOccurrence)) out.put(occ, c);
+        });
+        return out;
+    }
+
+    /** Completed and paid roles whose completion message and Collection Book credit haven't reached the player. */
+    public Map<String, Commitment> completionsOwed(UUID player) {
+        Map<String, Commitment> out = new LinkedHashMap<>();
+        recordsOf(player).forEach((occ, c) -> {
+            if (c.state == Commitment.State.COMPLETED && c.claimed && !c.notified) out.put(occ, c);
+        });
+        return out;
+    }
+
+    /** Marks the completion message and Collection Book credit as delivered. Returns true exactly once. */
+    public boolean markNotified(String occurrence, UUID player) {
+        Commitment c = records.get(key(occurrence, player));
+        if (c == null || !c.claimed || c.notified) return false;
+        c.notified = true;
+        return true;
     }
 
     /** Ends all other occurrences of a holiday when a new one starts. Returns how many records were removed. */

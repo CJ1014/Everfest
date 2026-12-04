@@ -222,6 +222,7 @@ public final class EverFest {
         if (s != null && event.getEntity() instanceof ServerPlayer player) {
             s.calendar().sendTo(player);
             s.holidays().sendTo(player);
+            s.commitments().onLogin(player);
         }
     }
 }
